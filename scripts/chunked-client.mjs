@@ -215,7 +215,7 @@ function parseArgs(argv) {
     bodyFile: process.env.BODY_FILE || "body.json",
     targetPath: process.env.TARGET_PATH || "/v1/chat/completions",
     query: process.env.TARGET_QUERY || "",
-    partSize: Number(process.env.PART_SIZE || DEFAULT_PART_BYTES),
+    partBytes: Number(process.env.PART_SIZE || DEFAULT_PART_BYTES),
     concurrency: Number(process.env.CONCURRENCY || 3),
     headers: {},
   };
@@ -239,7 +239,7 @@ function parseArgs(argv) {
       "--body-file": "bodyFile",
       "--target-path": "targetPath",
       "--query": "query",
-      "--part-size": "partSize",
+      "--part-size": "partBytes",
       "--concurrency": "concurrency",
     };
     const key = known[flag];
@@ -250,7 +250,7 @@ function parseArgs(argv) {
       throw new Error(`${flag} requires a value.`);
     }
     values[key] =
-      key === "partSize" || key === "concurrency" ? Number(value) : value;
+      key === "partBytes" || key === "concurrency" ? Number(value) : value;
     index += 1;
   }
 

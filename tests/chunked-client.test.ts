@@ -56,12 +56,14 @@ describe("chunked client example", () => {
     const parts = new Map<number, Buffer>();
     let completedBody: Buffer | undefined;
     let manifestPath: string | undefined;
+    let manifestCompressedBytes: number | undefined;
     const server = createServer(async (request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
 
       if (request.method === "POST" && url.pathname === "/__chunks/sessions") {
         const manifest = JSON.parse((await readRequest(request)).toString("utf8"));
         manifestPath = manifest.target.path;
+        manifestCompressedBytes = manifest.compressedBytes;
         expect(manifest.contentEncoding).toBe("gzip");
         response.setHeader("content-type", "application/json");
         response.end(JSON.stringify({
@@ -153,13 +155,20 @@ describe("chunked client example", () => {
       "--target-path",
       "/v1/responses",
       "--part-size",
-      "65536",
+      "20000",
       "--concurrency",
       "3",
     ]);
 
     expect(result.code, result.stderr).toBe(0);
     expect(manifestPath).toBe("/v1/responses");
+    expect(manifestCompressedBytes).toBeTypeOf("number");
+    expect(parts.size).toBe(
+      Math.ceil((manifestCompressedBytes as number) / 20_000),
+    );
+    expect(
+      [...parts.values()].every((part) => part.byteLength <= 20_000),
+    ).toBe(true);
     const responseBody = JSON.parse(result.stdout);
     expect(responseBody.body).toBe(original);
     expect(responseBody.sha256).toBe(sha256(Buffer.from(original)));
