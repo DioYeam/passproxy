@@ -13,6 +13,7 @@ import {
   UpstreamUnreachableError,
 } from "./upstream";
 import type { UpstreamFetch } from "./upstream";
+import { resolveUpstreamTarget } from "./provider-routing";
 
 export interface Dependencies {
   fetch?: UpstreamFetch;
@@ -119,22 +120,27 @@ async function relayDirect(
   config: RuntimeConfig,
   dependencies: Dependencies,
 ): Promise<Response> {
+  const incomingUrl = new URL(request.url);
+  const target = resolveUpstreamTarget(
+    config,
+    incomingUrl.pathname,
+    incomingUrl.search.slice(1),
+  );
   const decodedBody = await decodeRequestBody(
     request,
     config.maxDecompressedBytes,
   );
-  const incomingUrl = new URL(request.url);
   const upstreamResponse = await forwardUpstream(
     {
-      baseUrl: config.upstreamBaseUrl,
+      baseUrl: target.baseUrl,
       method: request.method,
-      path: incomingUrl.pathname,
-      query: incomingUrl.search.slice(1),
+      path: target.path,
+      query: target.query,
       headers: new Headers(request.headers),
       body: decodedBody,
       timeoutMs: config.upstreamTimeoutMs,
+      apiKey: target.apiKey,
     },
-    config,
     dependencies.fetch ?? ((upstreamRequest) => fetch(upstreamRequest)),
   );
 

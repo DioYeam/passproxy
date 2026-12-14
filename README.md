@@ -1,8 +1,33 @@
 # PassProxy
 
+## 双协议路由
+
+同一个 Worker 同时支持 DeepSeek Chat Completions 和 OpenAI Responses API：
+
+| 请求路径 | 上游服务商 | 上游地址 | API Key |
+| --- | --- | --- | --- |
+| `/v1/chat/completions` | DeepSeek | `DEEPSEEK_BASE_URL`，默认 `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+| `/v1/responses` | OpenAI | `OPENAI_BASE_URL`，默认 `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| `/v1/responses/{id}` 及子路径 | OpenAI | 保留 response ID 和子路径 | `OPENAI_API_KEY` |
+| 其他路径 | DeepSeek | 保持原有透明代理行为 | `DEEPSEEK_API_KEY` |
+
+示例：
+
+```text
+POST /v1/responses
+→ https://api.openai.com/v1/responses
+```
+
+```text
+POST /v1/chat/completions
+→ https://api.deepseek.com/v1/chat/completions
+```
+
+旧变量 `UPSTREAM_BASE_URL` 和 `UPSTREAM_API_KEY` 继续作为 DeepSeek 的兼容回退。OpenAI Responses 的 SSE 事件会原样流式透传，不做协议转换或缓存。
+
 ## 大请求分片上传
 
-PassProxy 支持超过网关单请求限制的分片上传协议。桥先对整个 JSON 做一次 gzip，再按 64 KiB 上传分片；Durable Object 汇总所有分片，校验长度和 SHA-256，解压后只向 DeepSeek 发送一次请求。
+PassProxy 支持超过网关单请求限制的分片上传协议。桥先对整个 JSON 做一次 gzip，再按 64 KiB 上传分片；Durable Object 汇总所有分片，校验长度和 SHA-256，解压后根据目标路径选择 DeepSeek 或 OpenAI，只向模型服务发送一次请求。
 
 完整客户端协议、请求示例、错误处理和 Python 伪代码：
 
@@ -50,7 +75,7 @@ Cloudflare Worker
 - 转发路径、查询参数、请求方法和业务请求头。
 - 移除不再成立的 `Content-Encoding`、`Content-Length` 等传输头。
 - 使用 `X-Proxy-Token` 鉴权，避免中转地址被公开滥用。
-- 用 `UPSTREAM_API_KEY` 隐藏上游 API Key。
+- 用 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 隐藏上游 API Key。
 - 流式返回大模型 SSE 响应，不完整缓冲。
 - 解码后请求体大小限制，降低压缩炸弹风险。
 - `GET /health` 健康检查。
@@ -62,6 +87,7 @@ Cloudflare Worker
 src/config.ts      环境变量验证
 src/gzip.ts        gzip 解压与大小限制
 src/proxy.ts       鉴权、转发、CORS、错误处理
+src/provider-routing.ts  DeepSeek / OpenAI 路径路由
 src/index.ts       Cloudflare Worker 入口
 tests/             行为测试
 scripts/           部署后冒烟测试
@@ -105,9 +131,9 @@ npm run dev:upstream
 然后把 `.dev.vars` 中的地址改成：
 
 ```text
-UPSTREAM_BASE_URL=http://127.0.0.1:8790
 CLIENT_TOKEN=test-token
-UPSTREAM_API_KEY=test-upstream-key
+DEEPSEEK_BASE_URL=http://127.0.0.1:8790
+DEEPSEEK_API_KEY=test-upstream-key
 ```
 
 在本项目目录运行 `npm run smoke` 即可检查实际的 gzip 解压和转发流程。
@@ -154,16 +180,20 @@ https://passproxy.<你的Cloudflare子域名>.workers.dev
 
 | 名称 | 类型 | 必填 | 示例 |
 | --- | --- | --- | --- |
-| `UPSTREAM_BASE_URL` | 变量 | 是 | `https://api.example.com` |
 | `CLIENT_TOKEN` | Secret | 是 | 一段足够长的随机字符串 |
-| `UPSTREAM_API_KEY` | Secret | 推荐 | 上游大模型 API Key |
+| `DEEPSEEK_API_KEY` | Secret | DeepSeek 请求需要 | DeepSeek API Key |
+| `OPENAI_API_KEY` | Secret | Responses 请求需要 | OpenAI API Key |
+| `OPENAI_BASE_URL` | 变量，可选 | 否 | `https://api.openai.com/v1` |
+| `DEEPSEEK_BASE_URL` | 变量，可选 | 否 | `https://api.deepseek.com` |
+| `UPSTREAM_BASE_URL` | 变量，兼容回退 | 否 | 原 DeepSeek base URL |
+| `UPSTREAM_API_KEY` | Secret，兼容回退 | 否 | 原 DeepSeek API Key |
 | `ALLOWED_ORIGIN` | 变量 | 否 | `https://your-app.example.com` |
 | `MAX_DECOMPRESSED_BYTES` | 变量 | 否 | `2097152` |
 | `UPSTREAM_TIMEOUT_MS` | 变量 | 否 | `600000` |
 
-建议把 `UPSTREAM_BASE_URL` 也配置为 Secret，或保持使用 `npm run deploy`。项目部署命令已使用 `wrangler deploy --keep-vars`，避免重新部署时清除 Dashboard 中配置的普通变量。
+项目部署命令使用 `wrangler deploy --keep-vars`，避免重新部署时清除 Dashboard 中配置的普通变量。`DEEPSEEK_BASE_URL` 和 `OPENAI_BASE_URL` 已有默认值，通常只需要配置 Secret API Key。
 
-`UPSTREAM_BASE_URL` 可以带路径。例如：
+`DEEPSEEK_BASE_URL` 可以带路径。例如：
 
 ```text
 https://api.example.com/openai
@@ -175,13 +205,13 @@ https://api.example.com/openai
 https://api.example.com/openai/v1/chat/completions
 ```
 
-如果配置了 `UPSTREAM_API_KEY`，Worker 会发送：
+如果配置了 `DEEPSEEK_API_KEY`，Worker 会发送：
 
 ```http
-Authorization: Bearer <UPSTREAM_API_KEY>
+Authorization: Bearer <DEEPSEEK_API_KEY>
 ```
 
-如果没有配置它，Worker 会保留调用方传入的 `Authorization` 请求头。
+旧名 `UPSTREAM_BASE_URL` / `UPSTREAM_API_KEY` 仍会作为 DeepSeek 回退。OpenAI Responses 使用独立的 `OPENAI_API_KEY`，不会把 DeepSeek Key 发给 OpenAI，也不会把 OpenAI Key 发给 DeepSeek。
 
 ### 4. 检查服务
 
@@ -194,6 +224,18 @@ curl.exe https://passproxy.<你的Cloudflare子域名>.workers.dev/health
 ```json
 {"ok":true}
 ```
+
+### 5. 调用 OpenAI Responses
+
+```powershell
+curl.exe -i -X POST `
+  "https://passproxy.<你的Cloudflare子域名>.workers.dev/v1/responses" `
+  -H "Content-Type: application/json" `
+  -H "X-Proxy-Token: <CLIENT_TOKEN>" `
+  --data-raw '{"model":"<OpenAI模型ID>","input":"Reply with OK.","stream":true}'
+```
+
+`stream: true` 时，OpenAI 的 `event:` / `data:` SSE 会原样流式返回。
 
 ## 发送 gzip 请求
 

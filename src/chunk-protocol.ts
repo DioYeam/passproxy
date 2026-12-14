@@ -519,6 +519,10 @@ export class ChunkSessionCore {
     return { body, manifest };
   }
 
+  async getManifest(): Promise<ChunkManifest> {
+    return (await this.loadSession()).manifest;
+  }
+
   async cleanup(): Promise<void> {
     await this.cleanupParts();
     await this.storage.delete(SESSION_KEY);

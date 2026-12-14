@@ -1,6 +1,6 @@
 # OpenAI Responses Routing Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add OpenAI Responses routing to the existing DeepSeek proxy without breaking current direct or chunked behavior.
 
@@ -29,7 +29,7 @@
 - Consumes: `readConfig(env)` and `resolveUpstreamTarget(config, path, query)`.
 - Produces: tests for OpenAI and DeepSeek routes, legacy config fallback, missing OpenAI key, and response ID paths.
 
-- [ ] **Step 1: Write failing routing tests**
+- [x] **Step 1: Write failing routing tests**
 
 ```ts
 it("routes v1 responses to OpenAI", () => {
@@ -45,7 +45,7 @@ it("routes v1 responses to OpenAI", () => {
 });
 ```
 
-- [ ] **Step 2: Run failing test**
+- [x] **Step 2: Run failing test**
 
 ```powershell
 npm test -- tests/provider-routing.test.ts
@@ -67,23 +67,23 @@ Expected: module not found.
 - Produces: `resolveUpstreamTarget(config, path, query): ResolvedUpstreamTarget`.
 - Consumes: provider-specific key injection inside `forwardUpstream`.
 
-- [ ] **Step 1: Extend runtime configuration**
+- [x] **Step 1: Extend runtime configuration**
 
 Add DeepSeek and OpenAI base/key fields with legacy fallbacks.
 
-- [ ] **Step 2: Implement path routing**
+- [x] **Step 2: Implement path routing**
 
 Map Responses paths to OpenAI, strip the leading `/v1`, preserve response IDs and query strings, and leave other paths on DeepSeek.
 
-- [ ] **Step 3: Inject provider key**
+- [x] **Step 3: Inject provider key**
 
 Pass the resolved key to upstream header construction instead of using one global upstream key.
 
-- [ ] **Step 4: Resolve before chunk consumption**
+- [x] **Step 4: Resolve before chunk consumption**
 
 Inspect the manifest target before completing a session so missing provider configuration does not consume uploaded parts.
 
-- [ ] **Step 5: Verify green**
+- [x] **Step 5: Verify green**
 
 ```powershell
 npm test -- tests/provider-routing.test.ts tests/proxy.test.ts
@@ -98,19 +98,19 @@ Expected: new routing tests and existing proxy tests pass.
 - Modify: `tests/chunk-routes.test.ts`
 - Modify: `tests/chunked-client.test.ts`
 
-- [ ] **Step 1: Test direct Responses streaming**
+- [x] **Step 1: Test direct Responses streaming**
 
 Send an SSE event stream from a fake OpenAI upstream and assert exact passthrough and `Authorization: Bearer <OPENAI_API_KEY>`.
 
-- [ ] **Step 2: Test DeepSeek remains routed correctly**
+- [x] **Step 2: Test DeepSeek remains routed correctly**
 
 Assert DeepSeek key and base URL are unchanged.
 
-- [ ] **Step 3: Test chunked client target**
+- [x] **Step 3: Test chunked client target**
 
 Run the reference client with `/v1/responses` and assert the manifest contains that target.
 
-- [ ] **Step 4: Run all tests**
+- [x] **Step 4: Run all tests**
 
 ```powershell
 npm test
@@ -126,15 +126,15 @@ Expected: all tests pass.
 - Modify: `docs/chunked-upload-protocol.md`
 - Modify: `.dev.vars.example`
 
-- [ ] **Step 1: Document provider routing**
+- [x] **Step 1: Document provider routing**
 
 Add the route table, new environment variables, legacy fallback behavior, and Responses request examples.
 
-- [ ] **Step 2: Document chunked Responses**
+- [x] **Step 2: Document chunked Responses**
 
 Add `/v1/responses` as a chunk protocol target and explain that no protocol version change is required.
 
-- [ ] **Step 3: Run full verification**
+- [x] **Step 3: Run full verification**
 
 ```powershell
 npm run check
@@ -142,7 +142,7 @@ npm run check
 
 Expected: type check, all tests, and Wrangler dry-run packaging pass.
 
-- [ ] **Step 4: Commit and push**
+- [x] **Step 4: Commit and push**
 
 ```powershell
 git add .

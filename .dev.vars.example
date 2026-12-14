@@ -1,6 +1,11 @@
-UPSTREAM_BASE_URL=https://api.example.com
 CLIENT_TOKEN=replace-with-a-long-random-client-token
-UPSTREAM_API_KEY=replace-with-the-upstream-api-key
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_API_KEY=replace-with-the-deepseek-api-key
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_API_KEY=replace-with-the-openai-api-key
+# Legacy fallbacks remain supported:
+# UPSTREAM_BASE_URL=https://api.deepseek.com
+# UPSTREAM_API_KEY=replace-with-the-deepseek-api-key
 ALLOWED_ORIGIN=*
 MAX_DECOMPRESSED_BYTES=2097152
 MAX_COMPRESSED_BYTES=8388608

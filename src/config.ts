@@ -1,8 +1,12 @@
 export interface Env {
-  UPSTREAM_BASE_URL: string;
   CLIENT_TOKEN: string;
   CHUNK_SESSIONS?: DurableObjectNamespace;
+  DEEPSEEK_BASE_URL?: string;
+  DEEPSEEK_API_KEY?: string;
+  UPSTREAM_BASE_URL?: string;
   UPSTREAM_API_KEY?: string;
+  OPENAI_BASE_URL?: string;
+  OPENAI_API_KEY?: string;
   ALLOWED_ORIGIN?: string;
   MAX_DECOMPRESSED_BYTES?: string;
   MAX_COMPRESSED_BYTES?: string;
@@ -12,9 +16,11 @@ export interface Env {
 }
 
 export interface RuntimeConfig {
-  upstreamBaseUrl: URL;
+  deepseekBaseUrl: URL;
+  deepseekApiKey?: string;
+  openaiBaseUrl: URL;
+  openaiApiKey?: string;
   clientToken: string;
-  upstreamApiKey?: string;
   allowedOrigin: string;
   maxDecompressedBytes: number;
   maxCompressedBytes: number;
@@ -30,6 +36,8 @@ export class ConfigurationError extends Error {
   }
 }
 
+const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com";
+const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024;
 const DEFAULT_MAX_COMPRESSED_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_CHUNK_BYTES = 96 * 1024;
@@ -55,27 +63,36 @@ function parsePositiveInteger(
   return value;
 }
 
-function parseUpstreamBaseUrl(rawValue: string): URL {
-  if (!rawValue || rawValue.trim() === "") {
-    throw new ConfigurationError("UPSTREAM_BASE_URL is required.");
-  }
-
+function parseBaseUrl(
+  rawValue: string | undefined,
+  fallback: string,
+  variableName: string,
+): URL {
   let url: URL;
   try {
-    url = new URL(rawValue);
+    url = new URL(rawValue?.trim() || fallback);
   } catch {
     throw new ConfigurationError(
-      "UPSTREAM_BASE_URL must be an absolute URL.",
+      `${variableName} must be an absolute URL.`,
     );
   }
 
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new ConfigurationError(
-      "UPSTREAM_BASE_URL must use HTTP or HTTPS.",
+      `${variableName} must use HTTP or HTTPS.`,
     );
   }
 
   return url;
+}
+
+function normalizeOpenAiBaseUrl(url: URL): URL {
+  const normalized = new URL(url.toString());
+  const path = normalized.pathname.replace(/\/+$/, "");
+  normalized.pathname = path.endsWith("/v1") ? path : `${path}/v1`;
+  normalized.search = "";
+  normalized.hash = "";
+  return normalized;
 }
 
 export function readConfig(env: Env): RuntimeConfig {
@@ -83,10 +100,26 @@ export function readConfig(env: Env): RuntimeConfig {
     throw new ConfigurationError("CLIENT_TOKEN is required.");
   }
 
+  const deepseekRaw =
+    env.DEEPSEEK_BASE_URL || env.UPSTREAM_BASE_URL || DEFAULT_DEEPSEEK_BASE_URL;
+
   return {
-    upstreamBaseUrl: parseUpstreamBaseUrl(env.UPSTREAM_BASE_URL),
+    deepseekBaseUrl: parseBaseUrl(
+      deepseekRaw,
+      DEFAULT_DEEPSEEK_BASE_URL,
+      "DEEPSEEK_BASE_URL",
+    ),
+    deepseekApiKey:
+      env.DEEPSEEK_API_KEY || env.UPSTREAM_API_KEY || undefined,
+    openaiBaseUrl: normalizeOpenAiBaseUrl(
+      parseBaseUrl(
+        env.OPENAI_BASE_URL,
+        DEFAULT_OPENAI_BASE_URL,
+        "OPENAI_BASE_URL",
+      ),
+    ),
+    openaiApiKey: env.OPENAI_API_KEY || undefined,
     clientToken: env.CLIENT_TOKEN,
-    upstreamApiKey: env.UPSTREAM_API_KEY || undefined,
     allowedOrigin:
       env.ALLOWED_ORIGIN === undefined || env.ALLOWED_ORIGIN.trim() === ""
         ? "*"

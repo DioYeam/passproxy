@@ -135,6 +135,63 @@ describe("gzip relay worker", () => {
     expect(await response.text()).toBe("ok");
   });
 
+  it("routes /v1/responses to OpenAI and streams response events", async () => {
+    const events = [
+      "event: response.created\ndata: {\"type\":\"response.created\"}\n\n",
+      "event: response.output_text.delta\ndata: {\"delta\":\"OK\"}\n\n",
+    ];
+    let forwarded: Request | undefined;
+    const upstreamFetch = vi.fn(async (request: Request) => {
+      forwarded = request;
+      const body = request.body;
+      expect(await new Response(body).text()).toBe(
+        '{"model":"gpt-5","input":"reply OK","stream":true}',
+      );
+      return new Response(events.join(""), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    const responseEnv: Env = {
+      ...env,
+      OPENAI_BASE_URL: "https://api.openai.com/v1",
+      OPENAI_API_KEY: "openai-secret",
+    };
+
+    const response = await handleRequest(
+      makeRequest(
+        '{"model":"gpt-5","input":"reply OK","stream":true}',
+        { authorization: "Bearer client-auth" },
+        "/v1/responses",
+      ),
+      responseEnv,
+      { fetch: upstreamFetch },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    expect(await response.text()).toBe(events.join(""));
+    expect(forwarded?.url).toBe("https://api.openai.com/v1/responses");
+    expect(forwarded?.headers.get("authorization")).toBe(
+      "Bearer openai-secret",
+    );
+  });
+
+  it("returns configuration_error for Responses when OPENAI_API_KEY is missing", async () => {
+    const upstreamFetch = vi.fn<(request: Request) => Promise<Response>>();
+
+    const response = await handleRequest(
+      makeRequest("{}", {}, "/v1/responses"),
+      env,
+      { fetch: upstreamFetch },
+    );
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      error: { code: "configuration_error" },
+    });
+    expect(upstreamFetch).not.toHaveBeenCalled();
+  });
+
   it("rejects unsupported content encodings", async () => {
     const upstreamFetch = vi.fn<(request: Request) => Promise<Response>>();
 
@@ -162,16 +219,26 @@ describe("gzip relay worker", () => {
     expect(upstreamFetch).not.toHaveBeenCalled();
   });
 
-  it("returns a clear configuration error when the upstream URL is missing", async () => {
+  it("uses the default DeepSeek base when the legacy upstream URL is empty", async () => {
+    let forwarded: Request | undefined;
+    const upstreamFetch = vi.fn(async (request: Request) => {
+      forwarded = request;
+      return new Response("ok");
+    });
+
     const response = await handleRequest(
       makeRequest("{}"),
       { ...env, UPSTREAM_BASE_URL: "" },
+      { fetch: upstreamFetch },
     );
 
-    expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({
-      error: { code: "configuration_error" },
-    });
+    expect(response.status).toBe(200);
+    expect(forwarded?.url).toBe(
+      "https://api.deepseek.com/v1/chat/completions",
+    );
+    expect(forwarded?.headers.get("authorization")).toBe(
+      "Bearer upstream-secret",
+    );
   });
 
   it("passes through streamed upstream events without buffering the response", async () => {

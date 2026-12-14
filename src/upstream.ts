@@ -1,5 +1,3 @@
-import type { RuntimeConfig } from "./config";
-
 export type UpstreamFetch = (request: Request) => Promise<Response>;
 
 export interface UpstreamRequestSpec {
@@ -10,6 +8,7 @@ export interface UpstreamRequestSpec {
   headers: Headers;
   body?: Uint8Array<ArrayBuffer>;
   timeoutMs: number;
+  apiKey?: string;
 }
 
 export class UpstreamTimeoutError extends Error {
@@ -63,7 +62,7 @@ export function buildUpstreamUrl(
 
 export function sanitizeUpstreamHeaders(
   source: Headers,
-  config: RuntimeConfig,
+  apiKey?: string,
 ): Headers {
   const headers = new Headers(source);
 
@@ -84,8 +83,8 @@ export function sanitizeUpstreamHeaders(
   headers.delete("content-encoding");
   headers.set("accept-encoding", "identity");
 
-  if (config.upstreamApiKey) {
-    headers.set("authorization", `Bearer ${config.upstreamApiKey}`);
+  if (apiKey) {
+    headers.set("authorization", `Bearer ${apiKey}`);
   }
 
   return headers;
@@ -93,7 +92,6 @@ export function sanitizeUpstreamHeaders(
 
 export async function forwardUpstream(
   spec: UpstreamRequestSpec,
-  config: RuntimeConfig,
   fetchImpl: UpstreamFetch,
 ): Promise<Response> {
   const controller = new AbortController();
@@ -104,7 +102,7 @@ export async function forwardUpstream(
       buildUpstreamUrl(spec.baseUrl, spec.path, spec.query),
       {
         method: spec.method,
-        headers: sanitizeUpstreamHeaders(spec.headers, config),
+        headers: sanitizeUpstreamHeaders(spec.headers, spec.apiKey),
         body: spec.body,
         signal: controller.signal,
       },

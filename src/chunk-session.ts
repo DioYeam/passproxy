@@ -1,5 +1,5 @@
 import type { Env } from "./config";
-import { readConfig } from "./config";
+import { ConfigurationError, readConfig } from "./config";
 import {
   ChunkProtocolError,
   ChunkSessionCore,
@@ -10,6 +10,7 @@ import {
   UpstreamTimeoutError,
   UpstreamUnreachableError,
 } from "./upstream";
+import { resolveUpstreamTarget } from "./provider-routing";
 
 function json(
   body: unknown,
@@ -94,6 +95,15 @@ export class ChunkSession implements DurableObject {
       if (error instanceof ChunkProtocolError) {
         return errorResponse(error);
       }
+      if (error instanceof ConfigurationError) {
+        return errorResponse(
+          new ChunkProtocolError(
+            500,
+            "configuration_error",
+            error.message,
+          ),
+        );
+      }
       return json(
         {
           error: {
@@ -163,23 +173,29 @@ export class ChunkSession implements DurableObject {
   }
 
   private async complete(requestId: string): Promise<Response> {
-    const completed = await this.core.complete();
     const config = readConfig(this.env);
+    const manifest = await this.core.getManifest();
+    const target = resolveUpstreamTarget(
+      config,
+      manifest.target.path,
+      manifest.target.query,
+    );
+    const completed = await this.core.complete();
     const headers = new Headers(completed.manifest.headers);
     headers.set("content-type", completed.manifest.contentType);
 
     try {
       const response = await forwardUpstream(
         {
-          baseUrl: config.upstreamBaseUrl,
+          baseUrl: target.baseUrl,
           method: completed.manifest.target.method,
-          path: completed.manifest.target.path,
-          query: completed.manifest.target.query,
+          path: target.path,
+          query: target.query,
           headers,
           body: completed.body,
           timeoutMs: config.upstreamTimeoutMs,
+          apiKey: target.apiKey,
         },
-        config,
         (request) => fetch(request),
       );
       this.state.waitUntil(this.core.cleanupParts());

@@ -1,6 +1,6 @@
 # PassProxy 分片上传协议
 
-本文档用于修改 Trae 前面的桥或其他客户端，使大请求拆成多个小于网关限制的 HTTP 请求，再由 PassProxy 合并为一个完整请求发送给 DeepSeek。
+本文档用于修改 Trae 前面的桥或其他客户端，使大请求拆成多个小于网关限制的 HTTP 请求，再由 PassProxy 合并为一个完整请求发送给 DeepSeek Chat Completions 或 OpenAI Responses。
 
 当前协议版本：
 
@@ -10,10 +10,11 @@ protocolVersion = 1
 
 ## 1. 使用条件
 
-- PassProxy 已配置 `CLIENT_TOKEN`、`UPSTREAM_BASE_URL` 和 `UPSTREAM_API_KEY`。
+- PassProxy 已配置 `CLIENT_TOKEN`，以及目标服务商 API Key：`DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`。
 - 客户端能够访问 PassProxy 的 `workers.dev` 地址或桥转发地址。
 - 原始请求体是完整 JSON 字节。
-- 模型接口使用 OpenAI Chat Completions，例如 `/v1/chat/completions`。
+- DeepSeek Chat Completions 使用 `/v1/chat/completions`。
+- OpenAI Responses 使用 `/v1/responses`。
 - 客户端能够缓存完整请求体，并对 gzip 数据做分片。
 
 ## 2. 核心原则
@@ -39,8 +40,8 @@ Trae
 → 并发或乱序上传分片
 → 调用 complete
 → PassProxy 拼接、校验、解压
-→ DeepSeek
-→ PassProxy 流式返回 DeepSeek 响应
+→ DeepSeek 或 OpenAI
+→ PassProxy 流式返回模型响应
 → Trae
 ```
 
@@ -52,7 +53,12 @@ Trae
 X-Proxy-Token: <CLIENT_TOKEN>
 ```
 
-不要把 DeepSeek API Key 放进桥。PassProxy 会使用 Cloudflare 中配置的 `UPSTREAM_API_KEY` 请求 DeepSeek。
+不要把服务商 API Key 放进桥。PassProxy 根据目标路径使用 Cloudflare 中配置的 provider Key：
+
+```text
+/v1/chat/completions → DEEPSEEK_API_KEY → DeepSeek
+/v1/responses        → OPENAI_API_KEY   → OpenAI
+```
 
 ## 4. 创建会话
 
@@ -92,7 +98,7 @@ X-Proxy-Token: <CLIENT_TOKEN>
 | 字段 | 说明 |
 | --- | --- |
 | `target.method` | 当前协议固定为 `POST` |
-| `target.path` | DeepSeek 路径，必须以 `/` 开头，例如 `/v1/chat/completions` |
+| `target.path` | 逻辑接口路径，必须以 `/` 开头，例如 `/v1/chat/completions` 或 `/v1/responses` |
 | `target.query` | 查询字符串，不带开头的 `?` |
 | `contentType` | 原始请求内容类型，通常是 `application/json` |
 | `contentEncoding` | 固定为 `gzip` |
@@ -102,13 +108,39 @@ X-Proxy-Token: <CLIENT_TOKEN>
 | `originalSha256` | 未压缩 JSON 的 SHA-256 |
 | `totalParts` | 分片总数 |
 | `partSize` | 客户端分片大小，建议 `65536` |
-| `headers` | 需要转给 DeepSeek 的业务请求头 |
+| `headers` | 需要转给模型服务的业务请求头 |
 
 路径兼容规则：
 
 - `/v1/chat/completions` 是默认推荐路径，兼容 OpenAI Chat Completions。
 - `/chat/completions` 仍然支持，已有的桥不需要立即修改。
-- 如果 `UPSTREAM_BASE_URL` 已经包含 `/v1`，则 `target.path` 应使用 `/chat/completions`，避免拼出 `/v1/v1/chat/completions`。
+- `/v1/responses` 和嵌套的 `/v1/responses/{response_id}` 路由到 OpenAI Responses。
+- `/responses` 也路由到 OpenAI，适合已把 `/v1` 写进 base URL 的客户端。
+- 如果 DeepSeek base URL 已经包含 `/v1`，则 `target.path` 应使用 `/chat/completions`，避免拼出 `/v1/v1/chat/completions`。
+
+OpenAI Responses 的分片清单示例：
+
+```json
+{
+  "protocolVersion": 1,
+  "target": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "query": ""
+  },
+  "contentType": "application/json",
+  "contentEncoding": "gzip",
+  "compressedBytes": 150850,
+  "compressedSha256": "<gzip SHA-256>",
+  "originalBytes": 200184,
+  "originalSha256": "<JSON SHA-256>",
+  "totalParts": 3,
+  "partSize": 65536,
+  "headers": {
+    "accept": "text/event-stream"
+  }
+}
+```
 
 不要放入 `headers`：
 
@@ -176,15 +208,15 @@ Content-Length: 0
 X-Proxy-Token: <CLIENT_TOKEN>
 ```
 
-`complete` 的响应就是 DeepSeek 的原始响应：
+`complete` 的响应就是目标模型服务的原始响应：
 
 - 不包装成额外 JSON。
-- 保留 DeepSeek 状态码。
+- 保留 DeepSeek 或 OpenAI 状态码。
 - 保留普通 JSON 响应。
 - `stream: true` 时保留 `text/event-stream`。
 - 不要把响应完整读入内存后再返回给 Trae，否则流式输出会退化。
 
-PassProxy 会在调用 DeepSeek 前验证：
+PassProxy 会在调用模型服务前验证：
 
 1. 所有分片是否齐全。
 2. 每个分片的 SHA-256。
@@ -192,7 +224,7 @@ PassProxy 会在调用 DeepSeek 前验证：
 4. gzip 能否解压。
 5. 原始 JSON 长度和 SHA-256。
 
-检查通过后，PassProxy 只向 DeepSeek 发送一次请求。
+检查通过后，PassProxy 根据 `target.path` 选择 DeepSeek 或 OpenAI，只向模型服务发送一次请求。
 
 ## 7. 客户端算法
 
@@ -215,7 +247,7 @@ manifest = {
     "protocolVersion": 1,
     "target": {
         "method": "POST",
-        "path": "/v1/chat/completions",
+        "path": "/v1/responses",
         "query": ""
     },
     "contentType": "application/json",
@@ -261,7 +293,7 @@ upstream_response = requests.post(
 )
 ```
 
-`upstream_response` 应直接流式转回 Trae。
+`upstream_response` 应直接流式转回 Trae。若要保留 DeepSeek Chat Completions，将 `path` 改成 `/v1/chat/completions`。
 
 ## 8. 参考 Node.js 客户端
 
@@ -276,6 +308,16 @@ $env:CLIENT_TOKEN = "<CLIENT_TOKEN>"
 npm run smoke:chunks -- `
   --body-file body.json `
   --target-path /v1/chat/completions `
+  --part-size 65536 `
+  --concurrency 3
+```
+
+发送 OpenAI Responses 分片请求时，只需把目标路径改为 `/v1/responses`：
+
+```powershell
+npm run smoke:chunks -- `
+  --body-file responses-body.json `
+  --target-path /v1/responses `
   --part-size 65536 `
   --concurrency 3
 ```
@@ -338,7 +380,7 @@ npm run smoke:chunks -- `
 | 404 | `session_not_found` | 重新创建会话 |
 | 409 | `chunk_conflict` | 同一索引被上传了不同内容，重新创建会话 |
 | 409 | `missing_chunks` | 根据 `missingIndexes` 补传 |
-| 409 | `session_consumed` | 该会话已调用过 DeepSeek，不要自动重新发送 |
+| 409 | `session_consumed` | 该会话已调用过模型服务，不要自动重新发送 |
 | 410 | `session_expired` | 重新创建会话 |
 | 413 | `chunk_too_large` | 减小分片 |
 | 413 | `compressed_payload_too_large` | 减小原始请求或调整限额 |
@@ -348,12 +390,12 @@ npm run smoke:chunks -- `
 
 - 上传分片可以安全重试。
 - 相同索引、相同内容重试是幂等的。
-- `complete` 发出后如果连接中断，不要自动重试，因为 DeepSeek 可能已经开始计费。
+- `complete` 发出后如果连接中断，不要自动重试，因为模型服务可能已经开始计费。
 - 会话过期后必须从创建会话重新开始。
 
 ## 11. Trae 桥的接入位置
 
-桥应拦截原本发往 PassProxy 或 DeepSeek 的 OpenAI Chat Completions 请求：
+桥应拦截原本发往 PassProxy 的 DeepSeek Chat Completions 或 OpenAI Responses 请求：
 
 1. 保存原始 HTTP method、path、query 和业务 headers。
 2. 读取完整 JSON 请求体。

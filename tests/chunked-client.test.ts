@@ -150,6 +150,8 @@ describe("chunked client example", () => {
       "client-secret",
       "--body-file",
       bodyPath,
+      "--target-path",
+      "/v1/responses",
       "--part-size",
       "65536",
       "--concurrency",
@@ -157,7 +159,7 @@ describe("chunked client example", () => {
     ]);
 
     expect(result.code, result.stderr).toBe(0);
-    expect(manifestPath).toBe("/v1/chat/completions");
+    expect(manifestPath).toBe("/v1/responses");
     const responseBody = JSON.parse(result.stdout);
     expect(responseBody.body).toBe(original);
     expect(responseBody.sha256).toBe(sha256(Buffer.from(original)));
